@@ -370,6 +370,13 @@ const (
 	FsrsVersion6 = 6 // go-fsrs v4 default weights
 )
 
+// The longest a card can go before it's shown again. go-fsrs's default is 100
+// years, which is a bit optimistic, so it's only the most users can ask for.
+const (
+	DefaultMaxIntervalDays = 365 * 5
+	MaxMaxIntervalDays     = 36500
+)
+
 // fsrs5Weights are the go-fsrs v3 default weights, which every user had
 // before the go-fsrs v4 upgrade.
 var fsrs5Weights = [19]float64{0.40255, 1.18385, 3.173, 15.69105, 7.1949,
@@ -419,7 +426,7 @@ func (s *Server) fsrsParamsAndVersion(ctx context.Context, dbid int64, maybeQ *m
 			params = fsrs.DefaultParam()
 			params.EnableShortTerm = false
 			params.EnableFuzz = true
-			params.MaximumInterval = 365 * 5 // Default is 100 years, which is a bit optimistic
+			params.MaximumInterval = DefaultMaxIntervalDays
 			version = FsrsVersion6
 		} else {
 			return fsrs.Parameters{}, 0, err
@@ -468,6 +475,44 @@ func fixLegacyCard(card *fsrs.Card) {
 type deckOverride struct {
 	RequestRetention float64
 	EnableShortTerm  bool
+	// 0 means the user's global maximum. This isn't named MaximumInterval
+	// because older overrides have that field, with a value nobody chose.
+	MaxIntervalDays uint32 `json:",omitempty"`
+}
+
+// overrideToPB returns a deck's stored override, or nil if it has none.
+func overrideToPB(override []byte) (*pb.FsrsParameters, error) {
+	if override == nil {
+		return nil, nil
+	}
+	var o deckOverride
+	if err := json.Unmarshal(override, &o); err != nil {
+		return nil, err
+	}
+	params := &pb.FsrsParameters{
+		Scheduler:        pb.FsrsScheduler_FSRS_SCHEDULER_LONG_TERM,
+		RequestRetention: o.RequestRetention,
+		MaxIntervalDays:  o.MaxIntervalDays,
+	}
+	if o.EnableShortTerm {
+		params.Scheduler = pb.FsrsScheduler_FSRS_SCHEDULER_SHORT_TERM
+	}
+	return params, nil
+}
+
+// validateFsrsParameters checks parameters sent by a client, for either the
+// account or a deck.
+func validateFsrsParameters(p *pb.FsrsParameters) error {
+	if p.RequestRetention < 0.7 || p.RequestRetention > 0.97 {
+		return invalidArgError("invalid retention value")
+	}
+	if p.Scheduler != pb.FsrsScheduler_FSRS_SCHEDULER_SHORT_TERM && p.Scheduler != pb.FsrsScheduler_FSRS_SCHEDULER_LONG_TERM {
+		return invalidArgError("invalid scheduler value")
+	}
+	if p.MaxIntervalDays > MaxMaxIntervalDays {
+		return invalidArgError("invalid maximum interval")
+	}
+	return nil
 }
 
 // deckParams returns the FSRS parameters for a deck: the user's global params
@@ -483,6 +528,9 @@ func deckParams(override []byte, global fsrs.Parameters) (fsrs.Parameters, error
 	params := global
 	params.RequestRetention = o.RequestRetention
 	params.EnableShortTerm = o.EnableShortTerm
+	if o.MaxIntervalDays > 0 {
+		params.MaximumInterval = float64(o.MaxIntervalDays)
+	}
 	return params, nil
 }
 
@@ -1420,9 +1468,9 @@ func (s *Server) Postpone(ctx context.Context, req *connect.Request[pb.PostponeR
 		ivl := postponements[i].card.ScheduledDays
 		elapsedDays := now.Sub(postponements[i].card.LastReview).Hours() / 24
 		delay := elapsedDays - float64(ivl)
-		newIvl := min(
-			max(1, math.Ceil(float64(ivl)*(1.05+0.05*rand.Float64()))+delay), params.MaximumInterval,
-		)
+		// The maximum interval doesn't apply here. A due card that's already
+		// at the maximum would be put back at a date that has passed.
+		newIvl := max(1, math.Ceil(float64(ivl)*(1.05+0.05*rand.Float64()))+delay)
 		// card := updateCardDue(postponements[i].card, newIvl)
 		postponements[i].card.ScheduledDays = uint64(newIvl)
 		newIvlDuration := time.Duration(newIvl * 24.0 * float64(time.Hour))
@@ -1691,6 +1739,7 @@ func (s *Server) GetFsrsParameters(ctx context.Context, req *connect.Request[pb.
 	params := &pb.FsrsParameters{
 		Scheduler:        pb.FsrsScheduler_FSRS_SCHEDULER_LONG_TERM,
 		RequestRetention: dbparams.RequestRetention,
+		MaxIntervalDays:  uint32(dbparams.MaximumInterval),
 	}
 
 	if dbparams.EnableShortTerm {
@@ -1712,12 +1761,8 @@ func (s *Server) EditFsrsParameters(ctx context.Context, req *connect.Request[pb
 		return nil, unauthenticated("user not authenticated")
 	}
 
-	if req.Msg.Parameters.RequestRetention < 0.7 || req.Msg.Parameters.RequestRetention > 0.97 {
-		return nil, invalidArgError("invalid retention value")
-	}
-
-	if req.Msg.Parameters.Scheduler != pb.FsrsScheduler_FSRS_SCHEDULER_SHORT_TERM && req.Msg.Parameters.Scheduler != pb.FsrsScheduler_FSRS_SCHEDULER_LONG_TERM {
-		return nil, invalidArgError("invalid scheduler value")
+	if err := validateFsrsParameters(req.Msg.Parameters); err != nil {
+		return nil, err
 	}
 
 	tx, err := s.DBPool.Begin(ctx)
@@ -1738,6 +1783,9 @@ func (s *Server) EditFsrsParameters(ctx context.Context, req *connect.Request[pb
 		params.EnableShortTerm = false
 	}
 	params.RequestRetention = req.Msg.Parameters.RequestRetention
+	if req.Msg.Parameters.MaxIntervalDays > 0 {
+		params.MaximumInterval = float64(req.Msg.Parameters.MaxIntervalDays)
+	}
 
 	err = qtx.SetFsrsParams(ctx, models.SetFsrsParamsParams{
 		Params: params,
@@ -1816,19 +1864,9 @@ func (s *Server) GetDecks(ctx context.Context, req *connect.Request[pb.GetDecksR
 			Name:    decks[i].Name,
 			Lexicon: decks[i].LexiconName,
 		}
-		// Only populate FsrsParametersOverride if the deck has custom settings
-		if decks[i].FsrsParamsOverride != nil {
-			var params fsrs.Parameters
-			if err := json.Unmarshal(decks[i].FsrsParamsOverride, &params); err != nil {
-				return nil, err
-			}
-			resp.Decks[i].FsrsParametersOverride = &pb.FsrsParameters{
-				Scheduler:        pb.FsrsScheduler_FSRS_SCHEDULER_LONG_TERM,
-				RequestRetention: params.RequestRetention,
-			}
-			if params.EnableShortTerm {
-				resp.Decks[i].FsrsParametersOverride.Scheduler = pb.FsrsScheduler_FSRS_SCHEDULER_SHORT_TERM
-			}
+		resp.Decks[i].FsrsParametersOverride, err = overrideToPB(decks[i].FsrsParamsOverride)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -1854,19 +1892,15 @@ func (s *Server) EditDeck(ctx context.Context, req *connect.Request[pb.EditDeckR
 	// Handle FSRS parameters - nil means clear the override
 	var fsrsParamsOverride []byte
 	if req.Msg.FsrsParametersOverride != nil {
-		// Validate the parameters
-		if req.Msg.FsrsParametersOverride.RequestRetention < 0.7 || req.Msg.FsrsParametersOverride.RequestRetention > 0.97 {
-			return nil, invalidArgError("invalid retention value")
-		}
-		if req.Msg.FsrsParametersOverride.Scheduler != pb.FsrsScheduler_FSRS_SCHEDULER_SHORT_TERM &&
-			req.Msg.FsrsParametersOverride.Scheduler != pb.FsrsScheduler_FSRS_SCHEDULER_LONG_TERM {
-			return nil, invalidArgError("invalid scheduler value")
+		if err := validateFsrsParameters(req.Msg.FsrsParametersOverride); err != nil {
+			return nil, err
 		}
 
 		var err error
 		fsrsParamsOverride, err = json.Marshal(deckOverride{
 			RequestRetention: req.Msg.FsrsParametersOverride.RequestRetention,
 			EnableShortTerm:  req.Msg.FsrsParametersOverride.Scheduler == pb.FsrsScheduler_FSRS_SCHEDULER_SHORT_TERM,
+			MaxIntervalDays:  req.Msg.FsrsParametersOverride.MaxIntervalDays,
 		})
 		if err != nil {
 			return nil, err
@@ -1894,19 +1928,9 @@ func (s *Server) EditDeck(ctx context.Context, req *connect.Request[pb.EditDeckR
 		},
 	}
 
-	// Populate FsrsParametersOverride in response if the deck has custom settings
-	if deck.FsrsParamsOverride != nil {
-		var params fsrs.Parameters
-		if err := json.Unmarshal(deck.FsrsParamsOverride, &params); err != nil {
-			return nil, err
-		}
-		resp.Deck.FsrsParametersOverride = &pb.FsrsParameters{
-			Scheduler:        pb.FsrsScheduler_FSRS_SCHEDULER_LONG_TERM,
-			RequestRetention: params.RequestRetention,
-		}
-		if params.EnableShortTerm {
-			resp.Deck.FsrsParametersOverride.Scheduler = pb.FsrsScheduler_FSRS_SCHEDULER_SHORT_TERM
-		}
+	resp.Deck.FsrsParametersOverride, err = overrideToPB(deck.FsrsParamsOverride)
+	if err != nil {
+		return nil, err
 	}
 
 	return connect.NewResponse(resp), nil
@@ -1974,4 +1998,11 @@ func furtherFuzzDueDate(params fsrs.Parameters, now time.Time, card *fsrs.Card) 
 	d -= (int64(fuzzFactor) / 2)
 
 	card.Due = card.Due.Add(time.Duration(d) * time.Second)
+
+	// Don't go past the maximum interval. Reflecting the excess, rather than
+	// cutting it off, keeps cards at the maximum spread out.
+	latest := now.Add(time.Duration(params.MaximumInterval * 24 * float64(time.Hour)))
+	if excess := card.Due.Sub(latest); excess > 0 {
+		card.Due = latest.Add(-excess)
+	}
 }

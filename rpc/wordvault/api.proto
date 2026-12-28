@@ -269,6 +269,15 @@ message GetWeeklyLeaderboardResponse {
   repeated LeaderboardItem items = 2;
 }
 
+// Exports every card the user has in a lexicon, in all decks.
+message ExportCardsRequest { string lexicon = 1; }
+
+message ExportCardsResponse {
+  // A UTF-8 CSV file with a header row.
+  bytes csv = 1;
+  uint32 num_cards = 2;
+}
+
 enum FsrsScheduler {
     FSRS_SCHEDULER_NONE = 0;
     FSRS_SCHEDULER_LONG_TERM = 1;
@@ -278,6 +287,10 @@ enum FsrsScheduler {
 message FsrsParameters {
     FsrsScheduler scheduler = 1;
     double request_retention = 2;
+    // The longest a card can go before it's shown again, in days (1 to 36500).
+    // When editing, 0 means "not given": the account's parameters keep their
+    // current value, and a deck uses the account's.
+    uint32 max_interval_days = 3;
 }
 
 message GetFsrsParametersRequest {}
@@ -572,6 +585,9 @@ service WordVaultService {
   rpc Postpone(PostponeRequest) returns (PostponeResponse);
   rpc Delete(DeleteRequest) returns (DeleteResponse);
   rpc DeleteFromDeck(DeleteFromDeckRequest) returns (DeleteResponse);
+  rpc ExportCards(ExportCardsRequest) returns (ExportCardsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  };
   rpc GetDailyProgress(GetDailyProgressRequest)
       returns (GetDailyProgressResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
