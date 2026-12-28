@@ -3,6 +3,7 @@ package wordvault
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	pb "github.com/domino14/word_db_server/api/rpc/wordvault"
 	"github.com/domino14/word_db_server/internal/auth"
 	"github.com/domino14/word_db_server/internal/searchserver"
+	"github.com/domino14/word_db_server/internal/stores"
 	"github.com/domino14/word_db_server/internal/stores/models"
 )
 
@@ -62,9 +64,27 @@ func TestExportCards(t *testing.T) {
 	is.Equal(rows[1][6:8], []string{"1", "1"})
 	is.True(rows[1][9] != "" && rows[1][10] != "")
 
+	// With the review history, which is JSON in one more column.
+	res, err := s.ExportCards(ctx, connect.NewRequest(&pb.ExportCardsRequest{
+		Lexicon: "NWL23", IncludeReviewHistory: true}))
+	is.NoErr(err)
+	withHistory, err := csv.NewReader(bytes.NewReader(res.Msg.Csv)).ReadAll()
+	is.NoErr(err)
+	last := len(exportHeader)
+	is.Equal(withHistory[0][last], "review_history")
+	is.Equal(withHistory[1][:last], rows[0])
+	is.Equal(withHistory[1][last], "[]")
+	is.Equal(withHistory[2][:last], rows[1])
+	var history []map[string]any
+	is.NoErr(json.Unmarshal([]byte(withHistory[2][last]), &history))
+	is.Equal(len(history), 1)
+	is.Equal(history[0]["reviewed_at"], "2024-09-22T23:00:00Z")
+	is.Equal(history[0]["rating"], "again")
+	is.Equal(history[0]["state"], "new")
+
 	// Another user's export has none of these cards.
 	other := auth.StoreUserInContext(ctx, 43, "someone", false)
-	res, err := s.ExportCards(other, connect.NewRequest(&pb.ExportCardsRequest{Lexicon: "NWL23"}))
+	res, err = s.ExportCards(other, connect.NewRequest(&pb.ExportCardsRequest{Lexicon: "NWL23"}))
 	is.NoErr(err)
 	is.Equal(res.Msg.NumCards, uint32(0))
 }
@@ -83,14 +103,38 @@ func TestExportCardsPages(t *testing.T) {
 	_, err = dbPool.Exec(ctx, `INSERT INTO wordvault_cards(user_id, lexicon_name, alphagram, next_scheduled)
 		SELECT 42, 'NWL23', 'X' || i, now() FROM generate_series(1, $1::int) i`, n)
 	is.NoErr(err)
-	res, err := s.ExportCards(ctx, connect.NewRequest(&pb.ExportCardsRequest{Lexicon: "NWL23"}))
+	var file []byte
+	var total uint32
+	pages, token := 0, ""
+	for {
+		res, err := s.ExportCards(ctx, connect.NewRequest(&pb.ExportCardsRequest{
+			Lexicon: "NWL23", IncludeReviewHistory: true, PageToken: token}))
+		is.NoErr(err)
+		file = append(file, res.Msg.Csv...)
+		total += res.Msg.NumCards
+		pages++
+		if token = res.Msg.NextPageToken; token == "" {
+			break
+		}
+	}
+	is.Equal(pages, 3)
+	is.Equal(total, uint32(n))
+	records, err := csv.NewReader(bytes.NewReader(file)).ReadAll()
 	is.NoErr(err)
-	is.Equal(res.Msg.NumCards, uint32(n))
-	records, err := csv.NewReader(bytes.NewReader(res.Msg.Csv)).ReadAll()
-	is.NoErr(err)
+	is.Equal(len(records), n+1)
 	seen := map[string]bool{}
 	for _, r := range records[1:] {
 		seen[r[0]] = true
 	}
 	is.Equal(len(seen), n)
+}
+
+func TestExportHistoryImported(t *testing.T) {
+	is := is.New(t)
+	when := time.Date(2024, 11, 14, 3, 4, 5, 0, time.UTC)
+	got, err := exportHistory([]stores.ReviewLog{{ImportLog: &stores.ImportLog{
+		ImportedDate: when, NumCorrect: 21, NumIncorrect: 2, Streak: 5, LastCorrect: when, CardboxAtImport: 7}}})
+	is.NoErr(err)
+	is.Equal(got, `[{"cardbox_imported_at":"2024-11-14T03:04:05Z","correct":21,"incorrect":2,"streak":5,`+
+		`"last_correct":"2024-11-14T03:04:05Z","cardbox":7}]`)
 }

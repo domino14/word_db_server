@@ -269,13 +269,24 @@ message GetWeeklyLeaderboardResponse {
   repeated LeaderboardItem items = 2;
 }
 
-// Exports every card the user has in a lexicon, in all decks.
-message ExportCardsRequest { string lexicon = 1; }
+// Exports every card the user has in a lexicon, in all decks, a page at a
+// time. The pages' csv fields, joined together, are the whole file.
+message ExportCardsRequest {
+  string lexicon = 1;
+  // Add a review_history column: a JSON array with an object per review,
+  // oldest first.
+  bool include_review_history = 2;
+  // Empty for the first page, then the previous response's next_page_token.
+  string page_token = 3;
+}
 
 message ExportCardsResponse {
-  // A UTF-8 CSV file with a header row.
+  // UTF-8 CSV. Only the first page has the header row.
   bytes csv = 1;
+  // The number of cards in this page.
   uint32 num_cards = 2;
+  // Empty if this is the last page.
+  string next_page_token = 3;
 }
 
 enum FsrsScheduler {
