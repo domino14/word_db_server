@@ -269,6 +269,26 @@ message GetWeeklyLeaderboardResponse {
   repeated LeaderboardItem items = 2;
 }
 
+// Exports every card the user has in a lexicon, in all decks, a page at a
+// time. The pages' csv fields, joined together, are the whole file.
+message ExportCardsRequest {
+  string lexicon = 1;
+  // Add a review_history column: a JSON array with an object per review,
+  // oldest first.
+  bool include_review_history = 2;
+  // Empty for the first page, then the previous response's next_page_token.
+  string page_token = 3;
+}
+
+message ExportCardsResponse {
+  // UTF-8 CSV. Only the first page has the header row.
+  bytes csv = 1;
+  // The number of cards in this page.
+  uint32 num_cards = 2;
+  // Empty if this is the last page.
+  string next_page_token = 3;
+}
+
 enum FsrsScheduler {
     FSRS_SCHEDULER_NONE = 0;
     FSRS_SCHEDULER_LONG_TERM = 1;
@@ -278,6 +298,10 @@ enum FsrsScheduler {
 message FsrsParameters {
     FsrsScheduler scheduler = 1;
     double request_retention = 2;
+    // The longest a card can go before it's shown again, in days (1 to 36500).
+    // When editing, 0 means "not given": the account's parameters keep their
+    // current value, and a deck uses the account's.
+    uint32 max_interval_days = 3;
 }
 
 message GetFsrsParametersRequest {}
@@ -572,6 +596,9 @@ service WordVaultService {
   rpc Postpone(PostponeRequest) returns (PostponeResponse);
   rpc Delete(DeleteRequest) returns (DeleteResponse);
   rpc DeleteFromDeck(DeleteFromDeckRequest) returns (DeleteResponse);
+  rpc ExportCards(ExportCardsRequest) returns (ExportCardsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  };
   rpc GetDailyProgress(GetDailyProgressRequest)
       returns (GetDailyProgressResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;

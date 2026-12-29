@@ -494,6 +494,59 @@ func (q *Queries) GetCardsByIDs(ctx context.Context, arg GetCardsByIDsParams) ([
 	return items, nil
 }
 
+const getCardsForExport = `-- name: GetCardsForExport :many
+SELECT c.alphagram, c.next_scheduled, c.fsrs_card, COALESCE(d.name, '')::TEXT AS deck_name
+FROM wordvault_cards c
+LEFT JOIN wordvault_decks d ON d.id = c.deck_id
+WHERE c.user_id = $1 AND c.lexicon_name = $2 AND c.alphagram > $4::TEXT
+ORDER BY c.alphagram
+LIMIT $3
+`
+
+type GetCardsForExportParams struct {
+	UserID         int64
+	LexiconName    string
+	Limit          int32
+	AfterAlphagram string
+}
+
+type GetCardsForExportRow struct {
+	Alphagram     string
+	NextScheduled pgtype.Timestamptz
+	FsrsCard      stores.Card
+	DeckName      string
+}
+
+func (q *Queries) GetCardsForExport(ctx context.Context, arg GetCardsForExportParams) ([]GetCardsForExportRow, error) {
+	rows, err := q.db.Query(ctx, getCardsForExport,
+		arg.UserID,
+		arg.LexiconName,
+		arg.Limit,
+		arg.AfterAlphagram,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetCardsForExportRow
+	for rows.Next() {
+		var i GetCardsForExportRow
+		if err := rows.Scan(
+			&i.Alphagram,
+			&i.NextScheduled,
+			&i.FsrsCard,
+			&i.DeckName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getCardsInOtherDecks = `-- name: GetCardsInOtherDecks :many
 SELECT alphagram, COALESCE(deck_id, 0) as deck_id
 FROM wordvault_cards

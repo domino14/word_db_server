@@ -80,6 +80,9 @@ const (
 	// WordVaultServiceDeleteFromDeckProcedure is the fully-qualified name of the WordVaultService's
 	// DeleteFromDeck RPC.
 	WordVaultServiceDeleteFromDeckProcedure = "/wordvault.WordVaultService/DeleteFromDeck"
+	// WordVaultServiceExportCardsProcedure is the fully-qualified name of the WordVaultService's
+	// ExportCards RPC.
+	WordVaultServiceExportCardsProcedure = "/wordvault.WordVaultService/ExportCards"
 	// WordVaultServiceGetDailyProgressProcedure is the fully-qualified name of the WordVaultService's
 	// GetDailyProgress RPC.
 	WordVaultServiceGetDailyProgressProcedure = "/wordvault.WordVaultService/GetDailyProgress"
@@ -155,6 +158,7 @@ var (
 	wordVaultServicePostponeMethodDescriptor                 = wordVaultServiceServiceDescriptor.Methods().ByName("Postpone")
 	wordVaultServiceDeleteMethodDescriptor                   = wordVaultServiceServiceDescriptor.Methods().ByName("Delete")
 	wordVaultServiceDeleteFromDeckMethodDescriptor           = wordVaultServiceServiceDescriptor.Methods().ByName("DeleteFromDeck")
+	wordVaultServiceExportCardsMethodDescriptor              = wordVaultServiceServiceDescriptor.Methods().ByName("ExportCards")
 	wordVaultServiceGetDailyProgressMethodDescriptor         = wordVaultServiceServiceDescriptor.Methods().ByName("GetDailyProgress")
 	wordVaultServiceGetDailyProgressByDeckMethodDescriptor   = wordVaultServiceServiceDescriptor.Methods().ByName("GetDailyProgressByDeck")
 	wordVaultServiceGetDailyLeaderboardMethodDescriptor      = wordVaultServiceServiceDescriptor.Methods().ByName("GetDailyLeaderboard")
@@ -193,6 +197,7 @@ type WordVaultServiceClient interface {
 	Postpone(context.Context, *connect.Request[wordvault.PostponeRequest]) (*connect.Response[wordvault.PostponeResponse], error)
 	Delete(context.Context, *connect.Request[wordvault.DeleteRequest]) (*connect.Response[wordvault.DeleteResponse], error)
 	DeleteFromDeck(context.Context, *connect.Request[wordvault.DeleteFromDeckRequest]) (*connect.Response[wordvault.DeleteResponse], error)
+	ExportCards(context.Context, *connect.Request[wordvault.ExportCardsRequest]) (*connect.Response[wordvault.ExportCardsResponse], error)
 	GetDailyProgress(context.Context, *connect.Request[wordvault.GetDailyProgressRequest]) (*connect.Response[wordvault.GetDailyProgressResponse], error)
 	GetDailyProgressByDeck(context.Context, *connect.Request[wordvault.GetDailyProgressByDeckRequest]) (*connect.Response[wordvault.GetDailyProgressByDeckResponse], error)
 	GetDailyLeaderboard(context.Context, *connect.Request[wordvault.GetDailyLeaderboardRequest]) (*connect.Response[wordvault.GetDailyLeaderboardResponse], error)
@@ -326,6 +331,13 @@ func NewWordVaultServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			httpClient,
 			baseURL+WordVaultServiceDeleteFromDeckProcedure,
 			connect.WithSchema(wordVaultServiceDeleteFromDeckMethodDescriptor),
+			connect.WithClientOptions(opts...),
+		),
+		exportCards: connect.NewClient[wordvault.ExportCardsRequest, wordvault.ExportCardsResponse](
+			httpClient,
+			baseURL+WordVaultServiceExportCardsProcedure,
+			connect.WithSchema(wordVaultServiceExportCardsMethodDescriptor),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
 		getDailyProgress: connect.NewClient[wordvault.GetDailyProgressRequest, wordvault.GetDailyProgressResponse](
@@ -465,6 +477,7 @@ type wordVaultServiceClient struct {
 	postpone                 *connect.Client[wordvault.PostponeRequest, wordvault.PostponeResponse]
 	delete                   *connect.Client[wordvault.DeleteRequest, wordvault.DeleteResponse]
 	deleteFromDeck           *connect.Client[wordvault.DeleteFromDeckRequest, wordvault.DeleteResponse]
+	exportCards              *connect.Client[wordvault.ExportCardsRequest, wordvault.ExportCardsResponse]
 	getDailyProgress         *connect.Client[wordvault.GetDailyProgressRequest, wordvault.GetDailyProgressResponse]
 	getDailyProgressByDeck   *connect.Client[wordvault.GetDailyProgressByDeckRequest, wordvault.GetDailyProgressByDeckResponse]
 	getDailyLeaderboard      *connect.Client[wordvault.GetDailyLeaderboardRequest, wordvault.GetDailyLeaderboardResponse]
@@ -563,6 +576,11 @@ func (c *wordVaultServiceClient) Delete(ctx context.Context, req *connect.Reques
 // DeleteFromDeck calls wordvault.WordVaultService.DeleteFromDeck.
 func (c *wordVaultServiceClient) DeleteFromDeck(ctx context.Context, req *connect.Request[wordvault.DeleteFromDeckRequest]) (*connect.Response[wordvault.DeleteResponse], error) {
 	return c.deleteFromDeck.CallUnary(ctx, req)
+}
+
+// ExportCards calls wordvault.WordVaultService.ExportCards.
+func (c *wordVaultServiceClient) ExportCards(ctx context.Context, req *connect.Request[wordvault.ExportCardsRequest]) (*connect.Response[wordvault.ExportCardsResponse], error) {
+	return c.exportCards.CallUnary(ctx, req)
 }
 
 // GetDailyProgress calls wordvault.WordVaultService.GetDailyProgress.
@@ -673,6 +691,7 @@ type WordVaultServiceHandler interface {
 	Postpone(context.Context, *connect.Request[wordvault.PostponeRequest]) (*connect.Response[wordvault.PostponeResponse], error)
 	Delete(context.Context, *connect.Request[wordvault.DeleteRequest]) (*connect.Response[wordvault.DeleteResponse], error)
 	DeleteFromDeck(context.Context, *connect.Request[wordvault.DeleteFromDeckRequest]) (*connect.Response[wordvault.DeleteResponse], error)
+	ExportCards(context.Context, *connect.Request[wordvault.ExportCardsRequest]) (*connect.Response[wordvault.ExportCardsResponse], error)
 	GetDailyProgress(context.Context, *connect.Request[wordvault.GetDailyProgressRequest]) (*connect.Response[wordvault.GetDailyProgressResponse], error)
 	GetDailyProgressByDeck(context.Context, *connect.Request[wordvault.GetDailyProgressByDeckRequest]) (*connect.Response[wordvault.GetDailyProgressByDeckResponse], error)
 	GetDailyLeaderboard(context.Context, *connect.Request[wordvault.GetDailyLeaderboardRequest]) (*connect.Response[wordvault.GetDailyLeaderboardResponse], error)
@@ -802,6 +821,13 @@ func NewWordVaultServiceHandler(svc WordVaultServiceHandler, opts ...connect.Han
 		WordVaultServiceDeleteFromDeckProcedure,
 		svc.DeleteFromDeck,
 		connect.WithSchema(wordVaultServiceDeleteFromDeckMethodDescriptor),
+		connect.WithHandlerOptions(opts...),
+	)
+	wordVaultServiceExportCardsHandler := connect.NewUnaryHandler(
+		WordVaultServiceExportCardsProcedure,
+		svc.ExportCards,
+		connect.WithSchema(wordVaultServiceExportCardsMethodDescriptor),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
 	wordVaultServiceGetDailyProgressHandler := connect.NewUnaryHandler(
@@ -954,6 +980,8 @@ func NewWordVaultServiceHandler(svc WordVaultServiceHandler, opts ...connect.Han
 			wordVaultServiceDeleteHandler.ServeHTTP(w, r)
 		case WordVaultServiceDeleteFromDeckProcedure:
 			wordVaultServiceDeleteFromDeckHandler.ServeHTTP(w, r)
+		case WordVaultServiceExportCardsProcedure:
+			wordVaultServiceExportCardsHandler.ServeHTTP(w, r)
 		case WordVaultServiceGetDailyProgressProcedure:
 			wordVaultServiceGetDailyProgressHandler.ServeHTTP(w, r)
 		case WordVaultServiceGetDailyProgressByDeckProcedure:
@@ -1061,6 +1089,10 @@ func (UnimplementedWordVaultServiceHandler) Delete(context.Context, *connect.Req
 
 func (UnimplementedWordVaultServiceHandler) DeleteFromDeck(context.Context, *connect.Request[wordvault.DeleteFromDeckRequest]) (*connect.Response[wordvault.DeleteResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("wordvault.WordVaultService.DeleteFromDeck is not implemented"))
+}
+
+func (UnimplementedWordVaultServiceHandler) ExportCards(context.Context, *connect.Request[wordvault.ExportCardsRequest]) (*connect.Response[wordvault.ExportCardsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("wordvault.WordVaultService.ExportCards is not implemented"))
 }
 
 func (UnimplementedWordVaultServiceHandler) GetDailyProgress(context.Context, *connect.Request[wordvault.GetDailyProgressRequest]) (*connect.Response[wordvault.GetDailyProgressResponse], error) {

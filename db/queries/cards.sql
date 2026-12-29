@@ -130,6 +130,14 @@ SELECT id, lexicon_name, alphagram, next_scheduled, fsrs_card, review_log, COALE
 FROM wordvault_cards
 WHERE user_id = $1 AND id = ANY(@ids::BIGINT[]);
 
+-- name: GetCardsForExport :many
+SELECT c.alphagram, c.next_scheduled, c.fsrs_card, COALESCE(d.name, '')::TEXT AS deck_name
+FROM wordvault_cards c
+LEFT JOIN wordvault_decks d ON d.id = c.deck_id
+WHERE c.user_id = $1 AND c.lexicon_name = $2 AND c.alphagram > sqlc.arg(after_alphagram)::TEXT
+ORDER BY c.alphagram
+LIMIT $3;
+
 -- name: SetFsrsParams :exec
 INSERT INTO wordvault_params(user_id, params)
 VALUES ($1, $2)
